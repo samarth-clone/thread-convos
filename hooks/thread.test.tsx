@@ -56,7 +56,11 @@ function engine(on: On, builtin = false) {
   on('ui.open', (_, e) => (s.opened.push(e.id), s.titles.push(e.title ?? ''), { value: { isPlaced: true } }))
   on('ui.close', () => ({ value: undefined }))
   on('model.fork', () => ({ value: { isAnswered: true, text: 'It is a pangram.', usage } }))
-  on('model.complete', () => (s.completes++, { value: { isAnswered: true, text: 'SUMMARY', usage } }))
+  on('model.complete', (_, e) =>
+    'prompt' in e && String(e.prompt).startsWith('Title this side thread')
+      ? { value: { isAnswered: true, text: '"Fox Talk."', usage } }
+      : (s.completes++, { value: { isAnswered: true, text: 'SUMMARY', usage } }),
+  )
   on('ui.toast', (_, e) => (s.toasts.push(e.text), { value: undefined }))
   on('prompt.submit', (_, e) => ({ text: e.text }))
   on('command.list', () => ({
@@ -107,7 +111,7 @@ test('ask in the pane, collapse compacts and archives, reopen shows the summary,
   expect(told()).toHaveLength(1)
   expect(JSON.stringify(told()[0])).toContain('Side thread on \\"quick brown fox\\" (summary): SUMMARY')
   const line = await $.ui.mount(MSG1)
-  expect((await line.find({ type: 'Button' }))?.text).toContain('╰──▸ #1 quick brown fox · 1 question')
+  expect((await line.find({ type: 'Button' }))?.text).toContain('╰──▸ #1 Fox Talk · 1 question') // auto-titled after its first question
 
   // Pressing the line opens the thread in the pane again, continuing from its summary.
   await line.press({ key: 't1' })
@@ -136,20 +140,27 @@ test('ask in the pane, collapse compacts and archives, reopen shows the summary,
   await pane.unmount()
 })
 
-test('/ask <name> names the thread on the pane, the line and the file; no name keeps the selection', async ($, on) => {
+test('/ask <question> asks at once and the thread titles itself; /ask alone asks nothing', async ($, on) => {
   const s = engine(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await $.command.run({ ...ASK, args: ' "fox talk" ' })
+  await $.command.run({ ...ASK, args: ' why is it a pangram? ' })
+  await s.clock.settle()
+  const pane = await $.ui.mount(PANE)
+  expect(await pane.find({ type: 'Text', text: '❯ why is it a pangram?' })).toBeDefined()
+  expect(await pane.find({ type: 'Markdown', text: 'It is a pangram.' })).toBeDefined()
+  // Titled from the passage and first question, quotes and full stop trimmed.
+  expect(s.files[FILE1]).toContain('name: "Fox Talk"')
+  expect(s.titles).toEqual(['Thread #1: quick brown fox'])
   s.sel = { text: 'a lazy dog', requestId: 'msg-1' }
   await $.command.run(ASK)
-  expect(s.titles).toEqual(['Thread #1: fox talk', 'Thread #2: a lazy dog'])
-  expect(s.files['/h/.claude/threads/s1/t1-fox-talk.md']).toContain('name: "fox talk"')
-  expect(s.files['/h/.claude/threads/s1/t1-fox-talk.md']).toContain('selection: "quick brown fox"')
+  await s.clock.settle()
   expect(s.files[FILE2]).not.toContain('name:')
+  expect(s.files[FILE2]).toContain('questions: 0')
   const line = await $.ui.mount(MSG1)
-  expect(await line.find({ type: 'Button', text: /╰──▸ #1 fox talk · 0 questions/ })).toBeDefined()
+  expect(await line.find({ type: 'Button', text: /╰──▸ #1 Fox Talk · 1 question$/ })).toBeDefined()
   expect(await line.find({ type: 'Button', text: /╰──▸ #2 a lazy dog · 0 questions/ })).toBeDefined()
   await line.unmount()
+  await pane.unmount()
 })
 
 type Node = { type: string; props?: Record<string, unknown>; children?: (Node | string)[] }

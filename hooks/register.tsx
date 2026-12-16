@@ -23,7 +23,7 @@ const clip = (s: string, n: number) => {
 
 const transcript = (t: Thread) => t.turns.map(x => `${x.who}: ${x.text}`).join('\n')
 
-// What the thread is called on screen: the `/ask <name>` name, else the selection.
+// What the thread is called on screen: its auto title once it has one, else the selection.
 const label = (t: Thread) => t.name ?? t.about
 
 // `#<id>` is the number alt+<id> opens and closes it by.
@@ -106,6 +106,23 @@ async function ask($: $, id: number, q: string) {
   const text = r.isAnswered ? r.text : `(no answer: ${r.reason})`
   await patch($, id, t => ({ ...t, turns: [...t.turns, { who: 'claude' as const, text }], isBusy: false }))
   toEnd($)
+  if (!t.name && t.asked === 1) later($, () => autoName($, id))
+}
+
+// Title a thread after its first question, the way Claude Code titles a session.
+// ponytail: the pane's frame title keeps the old label until the thread is next opened.
+async function autoName($: $, id: number) {
+  const t = await find($, id)
+  if (!t || t.name) return
+  const r = await $.model.complete({
+    model: SUMMARY_MODEL,
+    prompt:
+      'Title this side thread in 2 to 5 words: plain words, no quotes, no trailing period. ' +
+      'Reply with the title alone.\n\n' +
+      `Passage:\n"""${t.about}"""\n\nFirst question: ${t.turns.find(x => x.who === 'you')?.text ?? ''}`,
+  })
+  const name = r.isAnswered ? r.text.trim().replace(/^["'`]+|["'`.]+$/g, '').slice(0, 60) : ''
+  if (name) await patch($, id, cur => ({ ...cur, name }))
 }
 
 // Summarise a thread down to `target` (or re-summarise new turns at its stage).
@@ -272,7 +289,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'ask',
       description: 'Ask about the text you selected, in a side thread in the right pane',
-      argumentHint: '[name]',
+      argumentHint: '[question]',
       immediate: true, // runs mid-turn instead of waiting in the prompt queue
     })
     return next(e)
@@ -290,13 +307,12 @@ export const register: Register = on => {
     const id = list.reduce((m, t) => Math.max(m, t.id), 0) + 1
     const n = await read($, mainCount)
     const about = sel.text.trim()
-    // `/ask <name>` or `/ask "<name>"`; no name keeps the selection as the label.
-    const name = e.args.trim().replace(/^(["'])(.*)\1$/, '$2').trim()
-    const slug = (name || about).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30)
+    // `/ask <question>` asks it at once; the thread titles itself after its first question.
+    const question = e.args.trim()
+    const slug = about.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30)
     const t: Thread = {
       id,
       file: `t${id}-${slug || 'thread'}.md`,
-      ...(name ? { name } : {}),
       about,
       anchor: sel.requestId,
       state: 'collapsed',
@@ -310,6 +326,7 @@ export const register: Register = on => {
     }
     await update($, threads, l => [...l, t])
     await open($, id)
+    if (question) later($, () => ask($, id, question))
     return {}
   })
 
