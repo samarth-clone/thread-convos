@@ -247,6 +247,7 @@ export const register: Register = on => {
       name: 'ask',
       description: 'Ask about the text you selected, in a side thread in the right pane',
       argumentHint: '[name]',
+      immediate: true, // runs mid-turn instead of waiting in the prompt queue
     })
     return next(e)
   })
