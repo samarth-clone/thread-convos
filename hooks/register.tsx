@@ -3,7 +3,8 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { Thread } from '../types'
 
-// Main-chat prompts after which an untouched thread's summary goes to main.
+// Main-chat prompts after which an untouched thread compacts a stage
+// (1 at X, 2 at 2X, 3 at 4X).
 const X = 10
 const SUMMARY_MODEL = 'haiku'
 // ponytail: one pane, one open thread; opening another swaps its content.
@@ -86,7 +87,7 @@ async function ask($: $, id: number, q: string) {
   const n = await read($, mainCount)
   const t = await patch($, id, t => ({
     ...t,
-    openedAt: n, // asking counts as opening: the count toward telling main restarts
+    openedAt: n, // asking counts as opening: the compaction count restarts
     turns: [...t.turns, { who: 'you' as const, text: q }],
     asked: t.asked + 1,
     isBusy: true,
@@ -107,21 +108,44 @@ async function ask($: $, id: number, q: string) {
   toEnd($)
 }
 
-// Tell the main chat a one-paragraph summary of the thread, once. The thread
-// keeps every turn: a summary shows in it only when the person asks there.
-async function tellMain($: $, id: number) {
+// Summarise a thread down to `target` (or re-summarise new turns at its stage).
+// The version it replaces goes to archive/; the first summary is told to main once.
+// Threads being summarised now: a second trigger for the same thread waits for the next one.
+const compacting = new Set<number>()
+
+async function compact($: $, id: number, target: 1 | 2 | 3) {
+  if (compacting.has(id)) return
+  compacting.add(id)
+  try {
+    await compactNow($, id, target)
+  } finally {
+    compacting.delete(id)
+  }
+}
+
+async function compactNow($: $, id: number, target: 1 | 2 | 3) {
   const t = await find($, id)
-  if (!t || t.isTold || t.isBusy || t.asked === 0) return
+  if (!t || t.isBusy || t.asked === 0) return
+  const stage = Math.max(target, t.stage) as 1 | 2 | 3
+  if (stage === t.stage && t.turns.every(x => x.who === 'summary')) return
+  const length = { 1: 'one short paragraph', 2: 'two sentences', 3: 'one line of at most 15 words' }[stage]
   const r = await $.model.complete({
     model: SUMMARY_MODEL,
     prompt:
-      'Summarise this side conversation about a passage in one short paragraph. ' +
+      `Summarise this side conversation about a passage in ${length}. ` +
       'Keep what the reader asked and the key answers. Plain text, no preamble.\n\n' +
       `Passage:\n"""${t.about}"""\n\nConversation:\n${transcript(t)}`,
   })
-  if (!r.isAnswered) return // ponytail: a failed summary is retried at the next trigger
-  const done = await patch($, id, cur => ({ ...cur, stage: 1, isTold: true }))
-  if (done) {
+  if (!r.isAnswered) return // ponytail: a failed summary leaves the thread as is; retried next trigger
+  await $.fs.write(`${await dir($)}/archive/${t.file}.${t.stage}.md`, markdown(t))
+  const done = await patch($, id, cur => ({
+    ...cur,
+    stage,
+    // Keep turns that arrived while the summary was being written.
+    turns: [{ who: 'summary' as const, text: r.text.trim() }, ...cur.turns.slice(t.turns.length)],
+    isTold: true,
+  }))
+  if (done && !t.isTold) {
     await $.session.append({
       message: {
         type: 'user',
@@ -131,19 +155,21 @@ async function tellMain($: $, id: number) {
   }
 }
 
-// Tell the main chat about every thread it has moved X prompts past.
-async function tellDue($: $) {
+// Compact every thread main has moved X, 2X, 4X prompts past.
+async function compactDue($: $) {
   const n = await read($, mainCount)
   for (const t of await read($, threads)) {
     if (t.state === 'forked') continue
-    if (n - Math.max(t.anchorAt, t.openedAt) >= X) await tellMain($, t.id)
+    const past = n - Math.max(t.anchorAt, t.openedAt)
+    const target = past >= 4 * X ? 3 : past >= 2 * X ? 2 : past >= X ? 1 : 0
+    if (target > t.stage) await compact($, t.id, target as 1 | 2 | 3)
   }
 }
 
-// Mark collapsed (the line marker shows) and tell main; the pane is handled by the caller.
+// Mark collapsed (the line marker shows) and compact; the pane is handled by the caller.
 async function shelve($: $, id: number) {
   await patch($, id, cur => ({ ...cur, state: 'collapsed' }))
-  later($, () => tellMain($, id))
+  later($, () => compact($, id, 1))
 }
 
 async function collapse($: $, id: number) {
@@ -287,11 +313,11 @@ export const register: Register = on => {
     return {}
   })
 
-  // Every prompt typed in the main chat counts toward telling main.
+  // Every prompt typed in the main chat counts toward compaction.
   on('prompt.submit', async ($, e, next) => {
     if (e.origin.kind === 'composer' && !e.command && !e.isMeta && e.text.trim()) {
       await update($, mainCount, n => n + 1)
-      later($, () => tellDue($))
+      later($, () => compactDue($))
     }
     return next(e)
   })

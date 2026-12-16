@@ -73,7 +73,7 @@ function engine(on: On, builtin = false) {
 const FILE1 = '/h/.claude/threads/s1/t1-quick-brown-fox.md'
 const FILE2 = '/h/.claude/threads/s1/t2-a-lazy-dog.md'
 
-test('ask in the pane, collapse to a line, reopen with every turn, main told once', async ($, on) => {
+test('ask in the pane, collapse compacts and archives, reopen shows the summary, main told once', async ($, on) => {
   const s = engine(on)
   const told = () => s.rows.appended().filter(r => JSON.stringify(r).includes('(summary)'))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -96,24 +96,24 @@ test('ask in the pane, collapse to a line, reopen with every turn, main told onc
   // Main-chat prompts are never taken.
   expect((await $.prompt.submit({ text: 'hello', ...TYPED })).text).toBe('hello')
 
-  // Collapse: main told once, the thread and its file keep every turn, line drawn.
+  // Collapse: stage 1 summary replaces the turns, the full version is archived,
+  // main told once, line drawn.
   await pane.press({ key: 'collapse' })
   await s.clock.settle()
   expect(s.files[FILE1]).toContain('stage: 1')
-  expect(s.files[FILE1]).toContain('why that phrase?')
-  expect(s.files[FILE1]).toContain('It is a pangram.')
-  expect(Object.keys(s.files).filter(f => f.includes('/archive/'))).toEqual([])
+  expect(s.files[FILE1]).toContain('SUMMARY')
+  expect(s.files[FILE1]).not.toContain('why that phrase?')
+  expect(s.files['/h/.claude/threads/s1/archive/t1-quick-brown-fox.md.0.md']).toContain('why that phrase?')
   expect(told()).toHaveLength(1)
   expect(JSON.stringify(told()[0])).toContain('Side thread on \\"quick brown fox\\" (summary): SUMMARY')
   const line = await $.ui.mount(MSG1)
   expect((await line.find({ type: 'Button' }))?.text).toContain('╰──▸ #1 quick brown fox · 1 question')
 
-  // Pressing the line opens the thread in the pane again, with every turn.
+  // Pressing the line opens the thread in the pane again, continuing from its summary.
   await line.press({ key: 't1' })
   expect(s.opened).toEqual(['thread', 'thread'])
-  expect(await pane.find({ type: 'Text', text: '❯ why that phrase?' })).toBeDefined()
-  expect(await pane.find({ type: 'Markdown', text: 'It is a pangram.' })).toBeDefined()
-  expect(await pane.find({ type: 'Markdown', text: 'SUMMARY' })).toBeUndefined()
+  expect(await pane.find({ type: 'Markdown', text: 'SUMMARY' })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: '❯ why that phrase?' })).toBeUndefined()
   await line.unmount()
 
   // A second thread stays open; 10 main prompts later main is told, once.
@@ -125,12 +125,14 @@ test('ask in the pane, collapse to a line, reopen with every turn, main told onc
   expect(s.files[FILE2]).toContain('stage: 1')
   expect(s.files[FILE2]).toContain('state: open')
   expect(told()).toHaveLength(2)
-  // No more summaries at 20 and 40 prompts: one summary per thread in all.
+  // Shorter again at 20 and 40 prompts (each version archived); main is told only once.
   for (let i = 10; i < 40; i++) await $.prompt.submit({ text: `main ${i}`, ...TYPED })
   await s.clock.settle()
-  expect(s.completes).toBe(2)
+  expect(s.completes).toBe(4) // thread 2 goes 1 → 3 in one step (the prompts land before the queued work runs); thread 1, also 40 past, goes 1 → 3
   expect(told()).toHaveLength(2)
-  expect(s.files[FILE2]).toContain('why lazy?')
+  expect(s.files[FILE2]).toContain('stage: 3')
+  expect(s.files['/h/.claude/threads/s1/archive/t2-a-lazy-dog.md.0.md']).toContain('why lazy?')
+  expect(s.files['/h/.claude/threads/s1/archive/t2-a-lazy-dog.md.1.md']).toContain('stage: 1')
   await pane.unmount()
 })
 

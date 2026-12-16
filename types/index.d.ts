@@ -7,7 +7,7 @@ export type Thread = {
   about: string // the selected text
   anchor?: string // transcript row the selection came from
   state: ThreadState
-  stage: 0 | 1 | 2 | 3 // 1 once main was told; 2 and 3 only in state an older version saved
+  stage: 0 | 1 | 2 | 3 // 0 full, 1 paragraph, 2 sentences, 3 one line
   anchorAt: number // main-chat prompt count when made
   openedAt: number // main-chat prompt count when last opened or asked in
   asked: number

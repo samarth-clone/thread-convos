@@ -8,7 +8,7 @@ The reply box has the keyboard when the thread opens. While a thread is open, Ta
 
 - Type `/ask <name>` to name the thread. The name shows on the pane and on the line under the message, and names the thread's file. With no name, the selection is used.
 - Answers come from a side call that sees the whole conversation but adds nothing to the main chat. Your questions are drawn on a grey bar and the answers as Claude's replies are: Markdown, code blocks with syntax colours, inline code. The pane scrolls to each new answer.
-- Each thread is saved to `~/.claude/threads/<session id>/`. When you collapse a thread, or the main chat moves 10 prompts past it, a one-paragraph summary of it is added to the main chat, once. The thread itself keeps every question and answer; ask in the thread if you want a summary there.
+- Each thread is saved to `~/.claude/threads/<session id>/`. When you collapse a thread, or the main chat moves 10 prompts past it, the thread is compacted to a one-paragraph summary, and that summary is added to the main chat, once. It shrinks again at 20 prompts (two sentences) and 40 (one line). Each earlier version is kept in `archive/`, which the main chat never reads. Opening or asking in a thread restarts its count, and it continues from whatever summary is left.
 - ⑂ fork continues the thread as a full conversation: it uses Claude Code's built-in `/branch` if your version has one, otherwise it opens a new iTerm tab with `claude --resume … --fork-session` (iTerm only).
 
 Needs Claude Code's fullscreen layout (`/config`), because `/ask` reads your mouse selection. Summaries use the `haiku` model.
